@@ -111,7 +111,7 @@ impl FaceEngine {
         // Load Detection Model (RetinaFace — dynamic output shapes, keep on CPU for compatibility)
         self.detection_model = Some(Self::load_session(&detection_model_path, "face detection", false)?);
 
-        // Load Embedding Model (MobileFaceNet — fixed 112x112 input, safe for CoreML/DirectML)
+        // Load Embedding Model (MobileFaceNet — fixed 112x112 input, safe for CoreML)
         self.embedding_model = Some(Self::load_session(&embedding_model_path, "face embedding", true)?);
 
         Ok(())
@@ -154,32 +154,8 @@ impl FaceEngine {
                     }
                 }
             }
-
-            #[cfg(target_os = "windows")]
-            {
-                let hw_result = Session::builder()
-                    .and_then(|b| b.with_optimization_level(GraphOptimizationLevel::Level3))
-                    .and_then(|b| b.with_intra_threads(4))
-                    .and_then(|b| b.with_memory_pattern(false))
-                    .and_then(|b| {
-                        b.with_execution_providers([
-                            ort::execution_providers::DirectMLExecutionProvider::default().build(),
-                        ])
-                    })
-                    .and_then(|b| b.commit_from_file(path));
-                match hw_result {
-                    Ok(session) => {
-                        println!("AI {} model loaded with DirectML acceleration", model_name);
-                        return Ok(session);
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "DirectML {} model load failed, falling back to CPU: {}",
-                            model_name, error
-                        );
-                    }
-                }
-            }
+            // Windows stays on the CPU: creating a DirectML session crashed the whole
+            // app (access violation, not a catchable error) on Intel graphics.
         }
 
         Session::builder()

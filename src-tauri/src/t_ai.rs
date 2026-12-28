@@ -236,32 +236,8 @@ impl AiEngine {
                     }
                 }
             }
-
-            #[cfg(target_os = "windows")]
-            {
-                let hw_result = Session::builder()
-                    .and_then(|b| b.with_optimization_level(GraphOptimizationLevel::Level3))
-                    .and_then(|b| b.with_intra_threads(AI_INTRA_THREADS))
-                    .and_then(|b| b.with_memory_pattern(false))
-                    .and_then(|b| {
-                        b.with_execution_providers([
-                            ort::execution_providers::DirectMLExecutionProvider::default().build(),
-                        ])
-                    })
-                    .and_then(|b| b.commit_from_file(path));
-                match hw_result {
-                    Ok(session) => {
-                        println!("AI vision model loaded with DirectML acceleration");
-                        return Ok(session);
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "DirectML vision model load failed, falling back to CPU: {}",
-                            error
-                        );
-                    }
-                }
-            }
+            // Windows stays on the CPU: creating a DirectML session crashed the whole
+            // app (access violation, not a catchable error) on Intel graphics.
         }
 
         Session::builder()
