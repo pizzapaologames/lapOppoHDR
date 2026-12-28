@@ -111,6 +111,15 @@ export async function hasVendorGainMap(filePath) {
   return false;
 }
 
+// decode the preview of a neighboring HEIC into the backend cache
+export async function prewarmPreview(filePath) {
+  try {
+    await invoke('prewarm_preview', { filePath });
+  } catch (error) {
+    console.debug('Preview prewarm failed:', error);
+  }
+}
+
 // set last selected item index
 export async function setLastSelectedItemIndex(index) {
   try {

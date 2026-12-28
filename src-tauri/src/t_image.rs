@@ -2112,6 +2112,8 @@ pub async fn get_file_image_bytes_cached(
     prefer_embedded_raw_preview: RawDisplayOptions,
 ) -> Result<Vec<u8>, String> {
     let file_type = t_utils::get_file_type(file_path).unwrap_or(0);
+    // The RAW options do not affect other formats and must not split their cache entries.
+    let prefer_embedded_raw_preview = if file_type == 3 { prefer_embedded_raw_preview } else { RawDisplayOptions::default() };
     let cache_signature = if should_generate_preview_for_file(file_path, file_type) {
         Some(get_file_signature(file_path)?)
     } else {

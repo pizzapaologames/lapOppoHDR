@@ -90,6 +90,8 @@ function renderBuffers(overrides = {}) {
     imageSize: [{ width: 1000, height: 800 }, { width: 1000, height: 800 }],
     isGrabbing: false, isDraggingImage: false,
     afAreas: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.4, focused: null }],
+    hasBackdrop: () => false,
+    getBackdropScale: () => 1,
     getImageStyle: index => ({ transform: `translate(${index * 100}px, 0) scale(${index ? 4 : 2}) rotate(90deg)` }),
     ...overrides };
   ctx.getAfOutlineStyle = createAfOutlineStyle(ref(ctx.imageSize), ref(ctx.scale));

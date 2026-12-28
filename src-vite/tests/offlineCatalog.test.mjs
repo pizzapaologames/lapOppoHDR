@@ -643,15 +643,16 @@ function warmupFixture(checkCloud, vendorGainMap = false) {
   const props = { filePath: '/current.jpg', nextFilePath: '/next.jpg', fileType: 1 };
   const scheduled = new Map();
   const reads = [];
-  const fixture = new Function('props', 'isCloudOnlyFile', 'loadImageResource', 'shouldUseBackendPreview', 'isJpegFile', 'hasVendorGainMap', 'setTimeout', 'clearTimeout', 'queueMicrotask', `
+  const prewarmed = [];
+  const fixture = new Function('props', 'isCloudOnlyFile', 'loadImageResource', 'shouldUseBackendPreview', 'isJpegFile', 'isHeicFile', 'hasVendorGainMap', 'prewarmPreview', 'setTimeout', 'clearTimeout', 'queueMicrotask', `
     let warmImageTimeout = null;
     let warmImageIdleId = null;
     ${warmupBody}
     return { warmImage, cancelWarmImageScheduling };
   `)(props, checkCloud, async path => reads.push(path), () => false,
-    path => path.endsWith('.jpg'), async () => vendorGainMap,
+    path => path.endsWith('.jpg'), path => path.endsWith('.heic'), async () => vendorGainMap, async path => prewarmed.push(path),
     callback => { scheduled.set(1, callback); return 1; }, id => scheduled.delete(id), callback => callback());
-  return { ...fixture, props, reads, flush: async () => {
+  return { ...fixture, props, reads, prewarmed, flush: async () => {
     const callbacks = [...scheduled.values()]; scheduled.clear();
     for (const callback of callbacks) callback();
     await new Promise(resolve => setImmediate(resolve));
@@ -664,6 +665,17 @@ test('neighbor warmup reads local files but never reads cloud-only originals', a
     fixture.warmImage('/next.jpg');
     await fixture.flush();
     assert.deepEqual(fixture.reads, cloud ? [] : ['/next.jpg']);
+  }
+});
+
+test('neighbor warmup decodes local HEICs in the backend and skips cloud-only ones', async () => {
+  for (const cloud of [true, false]) {
+    const fixture = warmupFixture(async () => cloud);
+    fixture.props.nextFilePath = '/next.heic';
+    fixture.warmImage('/next.heic');
+    await fixture.flush();
+    assert.deepEqual(fixture.reads, []);
+    assert.deepEqual(fixture.prewarmed, cloud ? [] : ['/next.heic']);
   }
 });
 

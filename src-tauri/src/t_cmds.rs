@@ -766,6 +766,25 @@ pub async fn has_vendor_gain_map(file_path: String) -> bool {
         .unwrap_or(false)
 }
 
+/// Decode the preview of a neighboring file into the in-memory preview cache.
+/// One file at a time, and only the latest request while the user keeps swiping.
+#[tauri::command]
+pub async fn prewarm_preview(file_path: String) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    static ACTIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let request = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    let _active = ACTIVE.lock().await;
+    if request != LATEST.load(Ordering::SeqCst) || !t_image::is_heic_path(&file_path) {
+        return;
+    }
+    // Decoding is blocking work inside the async function: keep it off the async workers.
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::block_on(t_image::get_file_image_bytes_cached(&file_path, Default::default()))
+    })
+    .await;
+}
+
 /// Whether the host GStreamer stack can create `autoaudiosink`, which WebKitGTK
 /// needs for in-webview video playback (#313). The Linux AppImage ships no
 /// GStreamer of its own, so when the host lacks the element WebKitGTK crashes

@@ -71,6 +71,14 @@
         <!-- Ken Burns animates this layer so it never fights the image's own zoom/pan transform. -->
         <div class="absolute inset-0" :class="{ 'ken-burns': isKenBurns }" :style="isKenBurns ? getKenBurnsStyle(index) : undefined">
           <img
+            v-if="hasBackdrop(index)"
+            :src="src"
+            :style="{ ...getImageStyle(index, getBackdropScale(index)), pointerEvents: 'none' }"
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+          />
+          <img
             ref="activeImageEl"
             :data-active-image="index === activeImage"
             :src="src"
@@ -87,7 +95,7 @@
           <!-- AF areas share the image buffer's layout and outer transition. -->
           <div v-if="showAfAreas && !loadError && index === activeImage && imageFilePath[index] === filePath"
             class="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-            <div :style="{ ...getImageStyle(index), pointerEvents: 'none', filter: 'none' }">
+            <div :style="{ ...getImageStyle(index, 1), pointerEvents: 'none', filter: 'none', willChange: 'auto', backgroundColor: 'transparent' }">
               <div v-for="(region, regionIndex) in afAreas" :key="regionIndex"
                 class="af-area absolute box-border"
                 :class="{ 'af-point': region.width === 0 && region.height === 0 }"
@@ -167,7 +175,7 @@ import {
   isWin,
   setThumbnailDataUrlInflight,
 } from '@/common/utils';
-import { getFileThumbById, getFfmpegBackedImageExtensions, hasVendorGainMap } from '@/common/api';
+import { getFileThumbById, getFfmpegBackedImageExtensions, hasVendorGainMap, prewarmPreview } from '@/common/api';
 import { rawDisplayKey, getRawDisplayOptions, appendRawDisplayParams, type RawPreviewSource, type RawDisplayOptions } from '@/common/rawDisplay';
 import { useI18n } from 'vue-i18n';
 import { useToast } from '@/common/toast';
@@ -505,43 +513,93 @@ function getKenBurnsStyle(index: number) {
   return { '--kb-from': from, '--kb-to': to };
 }
 
-// The image box uses the photo's natural size and is scaled down by transform. As its own
-// compositing layer, a large photo is rasterized at full size and smears while it slides in.
-// During slide transitions, paint it into the viewport-sized wrapper layer instead.
-const flattenImageLayer = computed(() => props.isSlideShow || navDirection.value !== '');
+// Zooming works like native pinch zoom. The photo is painted once at `rasterScale` and
+// gestures only move and scale that texture on the GPU; it is repainted sharp when the
+// gesture ends. Repainting during the gesture cannot keep up with large (HDR) photos and
+// shows as black tiles. The backdrop below is always painted completely at window size and
+// fills parts of the photo which have not been painted yet.
+const rasterScale = ref([0, 0]); // 0: follow the zoom until the first settle
+const isSettlingRaster = ref(false);
+let rasterSettleTimer: ReturnType<typeof setTimeout> | null = null;
+let rasterSettleFrame = 0;
 
-const getImageTransform = (index: number) => {
+// More than one device pixel per image pixel adds nothing but memory.
+const getSharpRasterScale = (index: number) =>
+  Math.min(scale.value[index] > 0 ? scale.value[index] : 1, 1 / (window.devicePixelRatio || 1));
+const getRasterScale = (index: number) => rasterScale.value[index] || getSharpRasterScale(index);
+const getBackdropScale = (index: number) => {
+  const { width, height } = imageSizeRotated.value[index];
+  const fit = Math.min(containerSize.value.width / width, containerSize.value.height / height);
+  return Number.isFinite(fit) && fit > 0 ? Math.min(fit, 1 / (window.devicePixelRatio || 1)) : getRasterScale(index);
+};
+// Formats without transparency, where a second copy underneath is invisible.
+const hasBackdrop = (index: number) => {
+  const path = imageFilePath.value[index];
+  return !!imageSrc.value[index] && !props.isSlideShow
+    && (isJpegFile(path) || isHeicFile(path) || (path === props.filePath && Number(props.fileType) === 3));
+};
+
+const isGestureActive = () => isWheelZooming.value || isDraggingImage.value || isTouchActive.value
+  || isDraggingNavBox.value || isResizingContainer.value || navDirection.value !== '';
+
+async function waitForGestureEnd() {
+  for (let i = 0; i < 100 && isGestureActive(); i++) await new Promise(resolve => setTimeout(resolve, 80));
+}
+
+function scheduleRasterSettle(delay = imageTransformTransition.value === 'none' ? 180 : 360) {
+  if (rasterSettleTimer) clearTimeout(rasterSettleTimer);
+  rasterSettleTimer = setTimeout(() => {
+    rasterSettleTimer = null;
+    if (isGestureActive()) { scheduleRasterSettle(60); return; }
+    const next = [0, 1].map(getSharpRasterScale);
+    if (next.every((value, index) => Math.abs(value / (rasterScale.value[index] || Infinity) - 1) < 0.01)) return;
+    // Box and transform change together without a visible move, so do not animate it.
+    isSettlingRaster.value = true;
+    rasterScale.value = next;
+    cancelAnimationFrame(rasterSettleFrame);
+    rasterSettleFrame = requestAnimationFrame(() => {
+      rasterSettleFrame = requestAnimationFrame(() => { isSettlingRaster.value = false; });
+    });
+  }, delay);
+}
+
+const getImageTransform = (index: number, raster: number) => {
   const centered = props.animateContainerResize;
   const size = imageSize.value[index];
-  const x = position.value[index].x - (centered ? (containerSize.value.width - size.width) / 2 : 0);
-  const y = position.value[index].y - (centered ? (containerSize.value.height - size.height) / 2 : 0);
-  const translate = flattenImageLayer.value ? `translate(${x}px, ${y}px)` : `translate3d(${x}px, ${y}px, 0)`;
+  const width = size.width * raster;
+  const height = size.height * raster;
+  // `position` belongs to the natural-size box; keep its center for the scaled one.
+  const x = position.value[index].x + (size.width - width) / 2 - (centered ? (containerSize.value.width - width) / 2 : 0);
+  const y = position.value[index].y + (size.height - height) / 2 - (centered ? (containerSize.value.height - height) / 2 : 0);
   return {
-    left: centered ? `calc(50% - ${size.width / 2}px)` : undefined,
-    top: centered ? `calc(50% - ${size.height / 2}px)` : undefined,
-    transform: `${translate} scale(${scale.value[index]}) rotate(${imageRotate.value[index]}deg)`,
+    left: centered ? `calc(50% - ${width / 2}px)` : undefined,
+    top: centered ? `calc(50% - ${height / 2}px)` : undefined,
+    transform: `translate3d(${x}px, ${y}px, 0) scale(${scale.value[index] / raster}) rotate(${imageRotate.value[index]}deg)`,
   };
 };
 
 const imageTransformTransition = computed(() => {
-  if (isSliding.value || isDraggingImage.value || noTransition.value || isWheelZooming.value) return 'none';
+  if (isSliding.value || isDraggingImage.value || noTransition.value || isWheelZooming.value || isSettlingRaster.value) return 'none';
   if (isResizingContainer.value) {
     return props.animateContainerResize ? 'transform 0.3s ease-out' : 'none';
   }
   return isDraggingNavBox.value ? 'transform 0.2s ease-out' : 'transform 0.3s ease-in-out';
 });
 
-const getImageStyle = (index: number) => ({
+const getImageStyle = (index: number, raster = getRasterScale(index)) => ({
   position: 'absolute',
   // RAW placeholders and full previews can have different intrinsic sizes.
   // Use the same layout box as the centering, zoom and rotation calculations.
-  width: `${imageSize.value[index].width}px`,
-  height: `${imageSize.value[index].height}px`,
+  width: `${imageSize.value[index].width * raster}px`,
+  height: `${imageSize.value[index].height * raster}px`,
   maxWidth: 'none', // Override Tailwind's img max-width: 100%; zoom handles fitting.
-  ...getImageTransform(index),
-  transition: imageTransformTransition.value,
-  willChange: flattenImageLayer.value ? 'auto' : 'transform',
-  backfaceVisibility: flattenImageLayer.value ? undefined : 'hidden',
+  ...getImageTransform(index, raster),
+  transition: rasterScale.value[index] ? imageTransformTransition.value : 'none',
+  willChange: 'transform',
+  backfaceVisibility: 'hidden',
+  // An invisible background: Chromium repaints layers which consist of nothing but an
+  // image on scale changes in spite of will-change.
+  backgroundColor: 'rgb(0 0 0 / 0.004)',
   pointerEvents: 'auto',
   filter: adjustmentStyle.value(index === activeImage.value ? imageSrc.value[activeImage.value] : imageSrc.value[index]),
 });
@@ -724,6 +782,8 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
     rawRequestPending.value = true;
     try {
       const loaded = await loadRawImage(filePath, true);
+      // Swapping in all pixels is expensive; never do it in the middle of a gesture.
+      await waitForGestureEnd();
       if (loadingId !== currentLoadingId.value || selectionVersion !== rawSelectionVersion.value) {
         URL.revokeObjectURL(loaded.src);
         rawObjectUrls.delete(loaded.src);
@@ -990,7 +1050,8 @@ function loadImageResource(filePath?: string) {
 
 let warmImageRequest = 0;
 function warmImage(filePath?: string) {
-  if (!filePath || filePath === props.filePath || shouldUseBackendPreview(filePath, Number(props.fileType || 0))) {
+  const heic = isHeicFile(filePath);
+  if (!filePath || filePath === props.filePath || (!heic && shouldUseBackendPreview(filePath, Number(props.fileType || 0)))) {
     return;
   }
 
@@ -1015,6 +1076,8 @@ function warmImage(filePath?: string) {
       // Preloading the original would pin the SDR version of an OPPO JPEG.
       if (isJpegFile(filePath) && await hasVendorGainMap(filePath)) return;
       if (request !== warmImageRequest || props.nextFilePath !== filePath || filePath === props.filePath) return;
+      // Decoding a HEIC takes a second or more; have the next one ready before the swipe.
+      if (heic) { void prewarmPreview(filePath); return; }
       void loadImageResource(filePath).catch(() => {
         // Ignore preload failures and let the main load path surface errors.
       });
@@ -1099,6 +1162,11 @@ function setImageSlot(
   layoutWidth: number = naturalWidth,
   layoutHeight: number = naturalHeight,
 ) {
+  const previousSize = imageSize.value[slotIndex];
+  if (imageFilePath.value[slotIndex] !== filePath || previousSize.width !== layoutWidth || previousSize.height !== layoutHeight) {
+    rasterScale.value[slotIndex] = 0;
+  }
+  scheduleRasterSettle();
   imageNaturalSize.value[slotIndex] = { width: naturalWidth, height: naturalHeight };
   imageSrc.value[slotIndex] = src;
   imageFilePath.value[slotIndex] = filePath;
@@ -1175,6 +1243,8 @@ onBeforeUnmount(() => {
   rawAbortController?.abort();
   for (const url of rawObjectUrls) URL.revokeObjectURL(url);
   if (rawUpgradeTimer) clearTimeout(rawUpgradeTimer);
+  if (rasterSettleTimer) clearTimeout(rasterSettleTimer);
+  cancelAnimationFrame(rasterSettleFrame);
   rawObjectUrls.clear();
   cancelAnimationFrame(resizeTransitionFrame);
   if (debounceTimeout) clearTimeout(debounceTimeout);
@@ -1767,6 +1837,8 @@ watch(() => imageRotate.value[activeImage.value], (newValue) => {
 });
 
 // display zoom scale for a while
+watch(() => scale.value[activeImage.value], () => scheduleRasterSettle());
+
 watch(() => scale.value[activeImage.value], (newValue) => {
   emit('scale', { 
     scale: newValue, 
