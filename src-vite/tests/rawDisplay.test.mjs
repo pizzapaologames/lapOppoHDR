@@ -87,8 +87,9 @@ const utilsSource = fs.readFileSync(new URL('../src/common/utils.ts', import.met
 const previewUrlSource = ts.transpile(utilsSource.slice(utilsSource.indexOf('export function getPreviewUrl('), utilsSource.indexOf('const affinityExtensions')).replace('export ', ''), { target: ts.ScriptTarget.ES2022 });
 
 test('editor URLs carry the selected RAW mode without opting into a companion image', () => {
-  const getPreviewUrl = new Function('isWin', '_thumbLibraryId', 'useUIStore', 'appendRawDisplayParams', previewUrlSource + '; return getPreviewUrl;')(
+  const getPreviewUrl = new Function('isWin', '_thumbLibraryId', 'useUIStore', 'appendRawDisplayParams', 'isHeicFile', 'isJpegFile', previewUrlSource + '; return getPreviewUrl;')(
     false, 'test-library', () => ({ getFileVersion: () => 7 }), appendRawDisplayParams,
+    path => path.endsWith('.heic'), path => path.endsWith('.jpg'),
   );
   const urls = new Set();
   for (const source of ['embedded', 'rendered', 'brightened']) {
@@ -108,6 +109,7 @@ test('editor URLs carry the selected RAW mode without opting into a companion im
   const nonRaw = new URL(getPreviewUrl(42, 'photo.heic', false, 3, true)).searchParams;
   assert.equal(nonRaw.get('forEditing'), 'true');
   assert.equal(nonRaw.has('rawPreviewMode'), false);
+  assert.equal(nonRaw.get('hdr'), '1');
   const browsing = new URL(getPreviewUrl(42, 'photo.dng')).searchParams;
   assert.equal(browsing.has('forEditing'), false);
   assert.equal(browsing.get('rawPairDisplay'), 'jpeg');

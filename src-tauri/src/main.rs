@@ -26,6 +26,7 @@ mod t_drag;
 mod t_embedded_jpeg;
 mod t_face;
 mod t_heif;
+mod t_oppo_hdr;
 mod t_http;
 mod t_affinity;
 mod t_image;
@@ -282,6 +283,7 @@ async fn main() {
             t_cmds::get_system_region_locale,
             t_cmds::get_supported_format_extensions,
             t_cmds::get_ffmpeg_backed_image_extensions,
+            t_cmds::has_vendor_gain_map,
             t_cmds::check_gstreamer_available,
             t_cmds::set_last_selected_item_index,
             t_cmds::get_thumbnail_cache_location,

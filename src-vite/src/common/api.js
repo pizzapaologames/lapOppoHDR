@@ -101,6 +101,16 @@ export async function getFfmpegBackedImageExtensions() {
   return [];
 }
 
+// whether a JPEG carries an OPPO gain map which only the backend can expose
+export async function hasVendorGainMap(filePath) {
+  try {
+    return await invoke('has_vendor_gain_map', { filePath });
+  } catch (error) {
+    console.error('Failed to check for a vendor gain map:', error);
+  }
+  return false;
+}
+
 // set last selected item index
 export async function setLastSelectedItemIndex(index) {
   try {

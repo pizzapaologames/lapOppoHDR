@@ -757,6 +757,15 @@ pub fn get_ffmpeg_backed_image_extensions() -> Vec<String> {
         .collect()
 }
 
+/// Whether a JPEG carries an OPPO gain map which the WebView cannot find by
+/// itself, so the viewer has to load it through the preview protocol.
+#[tauri::command]
+pub async fn has_vendor_gain_map(file_path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || crate::t_oppo_hdr::has_gain_map(&file_path))
+        .await
+        .unwrap_or(false)
+}
+
 /// Whether the host GStreamer stack can create `autoaudiosink`, which WebKitGTK
 /// needs for in-webview video playback (#313). The Linux AppImage ships no
 /// GStreamer of its own, so when the host lacks the element WebKitGTK crashes

@@ -639,16 +639,17 @@ test('cloud indexing menu falls back to English when the locale has no new label
 });
 
 const warmupBody = ts.transpile(imageSource.slice(imageSource.indexOf('let warmImageRequest ='), imageSource.indexOf('function clearStalePreloadEntries')), { target: ts.ScriptTarget.ES2022 });
-function warmupFixture(checkCloud) {
+function warmupFixture(checkCloud, vendorGainMap = false) {
   const props = { filePath: '/current.jpg', nextFilePath: '/next.jpg', fileType: 1 };
   const scheduled = new Map();
   const reads = [];
-  const fixture = new Function('props', 'isCloudOnlyFile', 'loadImageResource', 'shouldUseBackendPreview', 'setTimeout', 'clearTimeout', 'queueMicrotask', `
+  const fixture = new Function('props', 'isCloudOnlyFile', 'loadImageResource', 'shouldUseBackendPreview', 'isJpegFile', 'hasVendorGainMap', 'setTimeout', 'clearTimeout', 'queueMicrotask', `
     let warmImageTimeout = null;
     let warmImageIdleId = null;
     ${warmupBody}
     return { warmImage, cancelWarmImageScheduling };
   `)(props, checkCloud, async path => reads.push(path), () => false,
+    path => path.endsWith('.jpg'), async () => vendorGainMap,
     callback => { scheduled.set(1, callback); return 1; }, id => scheduled.delete(id), callback => callback());
   return { ...fixture, props, reads, flush: async () => {
     const callbacks = [...scheduled.values()]; scheduled.clear();
@@ -664,6 +665,13 @@ test('neighbor warmup reads local files but never reads cloud-only originals', a
     await fixture.flush();
     assert.deepEqual(fixture.reads, cloud ? [] : ['/next.jpg']);
   }
+});
+
+test('neighbor warmup never pins the SDR original of a JPEG with an OPPO gain map', async () => {
+  const fixture = warmupFixture(async () => false, true);
+  fixture.warmImage('/next.jpg');
+  await fixture.flush();
+  assert.deepEqual(fixture.reads, []);
 });
 
 test('cancelled or superseded warmup cannot read an original after the attribute check resolves', async () => {

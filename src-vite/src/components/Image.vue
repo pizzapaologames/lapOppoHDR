@@ -158,6 +158,8 @@ import {
   getAssetSrc,
   getPreviewUrl,
   shouldUseBackendPreview,
+  isHeicFile,
+  isJpegFile,
   getFileExtension,
   getThumbUrl,
   getThumbnailDataUrl,
@@ -165,7 +167,7 @@ import {
   isWin,
   setThumbnailDataUrlInflight,
 } from '@/common/utils';
-import { getFileThumbById, getFfmpegBackedImageExtensions } from '@/common/api';
+import { getFileThumbById, getFfmpegBackedImageExtensions, hasVendorGainMap } from '@/common/api';
 import { rawDisplayKey, getRawDisplayOptions, appendRawDisplayParams, type RawPreviewSource, type RawDisplayOptions } from '@/common/rawDisplay';
 import { useI18n } from 'vue-i18n';
 import { useToast } from '@/common/toast';
@@ -656,6 +658,11 @@ watch([rawDisplayKey, rawSelectionVersion, () => props.fileVersion, () => props.
 }, { flush: 'sync' });
 watch(rawDisplayKey, () => { rawOverride.value = null; }, { flush: 'sync' });
 
+function isReducedHeic(natural: { width: number; height: number }) {
+  return Number(props.fileType) !== 3 && isHeicFile(props.filePath)
+    && Math.max(Number(props.imageWidth) || 0, Number(props.imageHeight) || 0) > Math.max(natural.width, natural.height);
+}
+
 async function loadRawImage(filePath: string, fullSize = false): Promise<LoadedImage> {
   rawAbortController?.abort();
   const controller = new AbortController();
@@ -702,7 +709,9 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
   const layout = imageSize.value[index];
   const pixelScale = scale.value[index] * (window.devicePixelRatio || 1);
   const edited = !!activeEditVersion.value;
-  if ((!edited && (Number(props.fileType) !== 3 || !['rendered', 'brightened'].includes(rawSource.value)))
+  // HEIC previews are limited to 4096 px; load all pixels once they are visible.
+  const heic = !edited && isReducedHeic(natural);
+  if ((!edited && !heic && (Number(props.fileType) !== 3 || !['rendered', 'brightened'].includes(rawSource.value)))
     || rawFullSize.value || rawUpgradeFailed || rawRequestPending.value || isLoading.value
     || imageFilePath.value[index] !== props.filePath || props.originalUnavailable
     || (layout.width * pixelScale <= natural.width && layout.height * pixelScale <= natural.height)) return;
@@ -722,7 +731,7 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
       }
       // A full-size render that fell back to the embedded preview must not
       // replace the sharper rendered preview or flip the user's selected mode.
-      if (!edited && loaded.raw && loaded.raw.source !== 'rendered' && loaded.raw.source !== 'brightened') {
+      if (!edited && !heic && loaded.raw && loaded.raw.source !== 'rendered' && loaded.raw.source !== 'brightened') {
         URL.revokeObjectURL(loaded.src);
         rawObjectUrls.delete(loaded.src);
         rawUpgradeFailed = true;
@@ -744,7 +753,7 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
         rawEmbeddedUnavailable.value ||= loaded.raw.unavailable;
         rawFullSize.value = loaded.raw.source === 'rendered' || loaded.raw.source === 'brightened';
       }
-      if (edited) rawFullSize.value = true;
+      if (edited || heic) rawFullSize.value = true;
       if (rawObjectUrls.delete(previous)) URL.revokeObjectURL(previous);
     } catch {
       if (loadingId === currentLoadingId.value && selectionVersion === rawSelectionVersion.value) {
@@ -899,6 +908,20 @@ function loadImageResource(filePath?: string) {
     return loadPromise;
   }
 
+  // The WebView cannot find the gain map in OPPO JPEGs. The preview URL is bound
+  // to the current file id, so this only applies to the file being displayed.
+  if (isJpegFile(filePath) && filePath === props.filePath && props.fileId) {
+    const previewUrl = getPreviewUrl(props.fileId, filePath, false, props.fileVersion);
+    const originalUrl = getAssetSrc(filePath, props.fileVersion);
+    const loadPromise = hasVendorGainMap(filePath)
+      .then((vendorHdr: boolean) => vendorHdr
+        ? loadBrowserImage(previewUrl).catch(() => loadBrowserImage(originalUrl))
+        : loadBrowserImage(originalUrl))
+      .catch((error: unknown) => { preloadCache.delete(filePath); throw error; });
+    preloadCache.set(filePath, loadPromise);
+    return loadPromise;
+  }
+
   const loadPromise = new Promise<{ src: string; naturalWidth: number; naturalHeight: number }>((resolve, reject) => {
     let src = '';
 
@@ -989,6 +1012,8 @@ function warmImage(filePath?: string) {
       warmImageIdleId = null;
       if (request !== warmImageRequest || props.nextFilePath !== filePath || filePath === props.filePath) return;
       if (await isCloudOnlyFile(filePath)) return;
+      // Preloading the original would pin the SDR version of an OPPO JPEG.
+      if (isJpegFile(filePath) && await hasVendorGainMap(filePath)) return;
       if (request !== warmImageRequest || props.nextFilePath !== filePath || filePath === props.filePath) return;
       void loadImageResource(filePath).catch(() => {
         // Ignore preload failures and let the main load path surface errors.
@@ -1560,7 +1585,7 @@ watch([
         const nextImageIndex = activeIndex ^ 1;
         scale.value[nextImageIndex] = 1;
         position.value[nextImageIndex] = { x: 0, y: 0 };
-        const layout = isRawPreview || activeEditVersion.value
+        const layout = isRawPreview || activeEditVersion.value || isHeicFile(newFilePath)
           ? getCompatibleLayout(loaded.naturalWidth, loaded.naturalHeight, props.imageWidth, props.imageHeight)
           : { width: loaded.naturalWidth, height: loaded.naturalHeight };
         setImageSlot(

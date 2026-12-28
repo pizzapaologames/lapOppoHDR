@@ -58,6 +58,25 @@ unsafe extern "C" {
         out_data: *mut c_void,
     ) -> HeifError;
 
+    fn heif_image_handle_get_item_id(handle: *const HeifImageHandle) -> u32;
+    fn heif_item_get_transformation_properties(
+        ctx: *const HeifContext,
+        item: u32,
+        out_list: *mut u32,
+        count: c_int,
+    ) -> c_int;
+    fn heif_item_get_property_type(ctx: *const HeifContext, item: u32, property: u32) -> c_int;
+    fn heif_item_get_property_transform_rotation_ccw(
+        ctx: *const HeifContext,
+        item: u32,
+        property: u32,
+    ) -> c_int;
+    fn heif_item_get_property_transform_mirror(
+        ctx: *const HeifContext,
+        item: u32,
+        property: u32,
+    ) -> c_int;
+
     fn heif_decode_image(
         handle: *const HeifImageHandle,
         out_img: *mut *mut HeifImage,
@@ -332,6 +351,103 @@ pub fn get_heif_preview(
             }))
         }
         Err(_) => heif_fallback(file_path, max_size),
+    }
+}
+
+/// JPEG for the image viewer: like `get_heif_preview`, plus the OPPO gain map (as
+/// Ultra HDR) and, for zooming in, optionally the full resolution.
+pub fn get_heif_display_image(file_path: &str, full_size: bool) -> Result<Option<Vec<u8>>, String> {
+    let base = if full_size {
+        let (rgb, width, height, _row_bytes, icc_profile) = decode_primary_rgb(file_path)?;
+        let img = image::RgbImage::from_raw(width, height, rgb)
+            .ok_or_else(|| "Failed to build RGB image from libheif buffer".to_string())?;
+        let jpeg = crate::t_jpeg::encode_rgb8(&img, 92)?;
+        Some(match icc_profile {
+            Some(icc) => embed_icc_profile_in_jpeg(jpeg, &icc),
+            None => jpeg,
+        })
+    } else {
+        get_heif_preview(file_path, 1, 4096)?
+    };
+    let Some(base) = base else { return Ok(None) };
+    let hdr = crate::t_oppo_hdr::read_gain_map(file_path)
+        .and_then(|gain_map| orient_gain_map(file_path, gain_map))
+        .and_then(|gain_map| crate::t_oppo_hdr::build_ultra_hdr(&base, &gain_map));
+    Ok(Some(hdr.unwrap_or(base)))
+}
+
+/// libheif bakes irot/imir into the decoded photo, but the gain map in the OPPO
+/// trailer keeps the sensor orientation. Apply the same transformations to it.
+/// Returns `None` (plain SDR) rather than a gain map which would not line up.
+fn orient_gain_map(
+    file_path: &str,
+    mut gain_map: crate::t_oppo_hdr::OppoGainMap,
+) -> Option<crate::t_oppo_hdr::OppoGainMap> {
+    let transforms = primary_transforms(file_path)?;
+    if transforms.is_empty() {
+        return Some(gain_map);
+    }
+    let mut img = image::load_from_memory_with_format(&gain_map.jpeg, image::ImageFormat::Jpeg).ok()?;
+    for transform in transforms {
+        img = match transform {
+            Transform::RotateCcw(90) => img.rotate270(),
+            Transform::RotateCcw(180) => img.rotate180(),
+            Transform::RotateCcw(270) => img.rotate90(),
+            Transform::RotateCcw(_) => img,
+            Transform::FlipVertical => img.flipv(),
+            Transform::FlipHorizontal => img.fliph(),
+        };
+    }
+    gain_map.jpeg = crate::t_jpeg::encode_rgb8(&img.to_rgb8(), 95).ok()?;
+    Some(gain_map)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Transform {
+    RotateCcw(c_int),
+    FlipVertical,
+    FlipHorizontal,
+}
+
+/// Geometric transformations of the primary image, in the order of application.
+/// `None` if they cannot be read or include a crop, which we do not replicate.
+fn primary_transforms(file_path: &str) -> Option<Vec<Transform>> {
+    const IMIR: u32 = u32::from_be_bytes(*b"imir");
+    const IROT: u32 = u32::from_be_bytes(*b"irot");
+    let c_path = CString::new(file_path).ok()?;
+    unsafe {
+        ensure_heif_init();
+        let ctx = heif_context_alloc();
+        if ctx.is_null() {
+            return None;
+        }
+        let mut handle: *mut HeifImageHandle = ptr::null_mut();
+        let mut result = None;
+        if heif_context_read_from_file(ctx, c_path.as_ptr(), ptr::null()).code == 0
+            && heif_context_get_primary_image_handle(ctx, &mut handle).code == 0
+            && !handle.is_null()
+        {
+            let item = heif_image_handle_get_item_id(handle);
+            let mut ids = [0u32; 8];
+            let count = heif_item_get_transformation_properties(ctx, item, ids.as_mut_ptr(), 8);
+            result = ids[..count.clamp(0, 8) as usize]
+                .iter()
+                .map(|&id| match heif_item_get_property_type(ctx, item, id) as u32 {
+                    IROT => Some(Transform::RotateCcw(
+                        heif_item_get_property_transform_rotation_ccw(ctx, item, id),
+                    )),
+                    IMIR => match heif_item_get_property_transform_mirror(ctx, item, id) {
+                        0 => Some(Transform::FlipVertical),
+                        1 => Some(Transform::FlipHorizontal),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            heif_image_handle_release(handle);
+        }
+        heif_context_free(ctx);
+        result
     }
 }
 

@@ -100,6 +100,24 @@ fn image_response(data: Vec<u8>) -> http::Response<Vec<u8>> {
         .unwrap()
 }
 
+/// Full-size HEICs are only decoded once the user zooms in. They bypass the
+/// preview cache so that they neither replace nor crowd out the fast previews.
+async fn viewer_image_bytes(
+    file_path: &str,
+    options: RawDisplayOptions,
+    full_size: bool,
+) -> Result<Vec<u8>, String> {
+    if full_size && t_image::is_heic_path(file_path) {
+        crate::t_utils::require_local_content(std::path::Path::new(file_path)).map_err(|e| e.to_string())?;
+        let path = file_path.to_string();
+        return tauri::async_runtime::spawn_blocking(move || crate::t_heif::get_heif_display_image(&path, true))
+            .await
+            .map_err(|e| e.to_string())??
+            .ok_or_else(|| "Failed to decode full-size HEIC".to_string());
+    }
+    t_image::get_file_image_bytes_cached(file_path, options).await
+}
+
 fn raw_display_options(query: Option<&str>) -> RawDisplayOptions {
     let mut options = RawDisplayOptions::default();
     for pair in query.unwrap_or_default().split('&') {
@@ -265,7 +283,7 @@ pub fn register_protocols(builder: Builder<Wry>) -> Builder<Wry> {
                         responder.respond(response);
                         return;
                     }
-                    let response = match t_image::get_file_image_bytes_cached(&file_path, options).await {
+                    let response = match viewer_image_bytes(&file_path, options, full_size).await {
                         Ok(data) => image_response(data),
                         Err(_) => text_response(http::StatusCode::NOT_FOUND, "preview not found"),
                     };
@@ -389,7 +407,7 @@ pub fn register_protocols(builder: Builder<Wry>) -> Builder<Wry> {
                     responder.respond(response);
                     return;
                 }
-                let response = match t_image::get_file_image_bytes_cached(&file_path, options).await {
+                let response = match viewer_image_bytes(&file_path, options, full_size).await {
                     Ok(data) => image_response(data),
                     Err(_) => text_response(http::StatusCode::NOT_FOUND, "preview not found"),
                 };

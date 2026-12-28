@@ -2143,7 +2143,7 @@ pub async fn get_file_image_bytes_cached(
         t_jxl::get_jxl_preview_image(file_path, 4096)?
             .ok_or_else(|| format!("Failed to resolve JXL preview image: {}", file_path))?
     } else if is_heic_path(file_path) {
-        crate::t_heif::get_heif_preview(file_path, get_image_orientation(file_path), 4096)?
+        crate::t_heif::get_heif_display_image(file_path, false)?
             .ok_or_else(|| format!("Failed to resolve HEIC preview image: {}", file_path))?
     } else if is_ffmpeg_backed_image_path(file_path) {
         crate::t_video::get_video_thumbnail(file_path, 4096, None, None)
@@ -2165,9 +2165,10 @@ pub async fn get_file_image_bytes_cached(
                 .map_err(|e| format!("Failed to read the image: {}", e))?,
         }
     } else {
-        tokio::fs::read(file_path)
+        let data = tokio::fs::read(file_path)
             .await
-            .map_err(|e| format!("Failed to read the image: {}", e))?
+            .map_err(|e| format!("Failed to read the image: {}", e))?;
+        if is_jpeg_path(file_path) { crate::t_oppo_hdr::upgrade_jpeg(data) } else { data }
     };
 
     if let Some(signature) = cache_signature {

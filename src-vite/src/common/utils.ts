@@ -700,6 +700,8 @@ export function getPreviewUrl(
   } else {
     appendRawDisplayParams(params);
   }
+  // Previews are cached as immutable: a new key replaces the SDR-only ones of older versions.
+  if (isHeicFile(filePath || '') || isJpegFile(filePath || '')) params.set('hdr', '1');
   if (fileVersion > 0) params.set('v', String(fileVersion));
   if (editVersion) params.set('editVersion', editVersion);
 
@@ -718,6 +720,14 @@ const affinityExtensions = ['af', 'afphoto', 'afdesign', 'afpub'];
 export function isPreviewOnlyDocument(filePath = ''): boolean {
   const extension = getFileExtension(filePath).toLowerCase();
   return extension === 'psd' || affinityExtensions.includes(extension);
+}
+
+export function isHeicFile(filePath = ''): boolean {
+  return /\.(heic|heif|hif)$/i.test(filePath);
+}
+
+export function isJpegFile(filePath = ''): boolean {
+  return /\.(jpg|jpeg|jpe|jfif)$/i.test(filePath);
 }
 
 export function shouldUseBackendPreview(filePath = '', fileType = 0): boolean {
