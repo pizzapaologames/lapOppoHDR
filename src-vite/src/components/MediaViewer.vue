@@ -1447,7 +1447,8 @@ function handleMouseMove(e: MouseEvent) {
   isHoverLeft.value = withinMediaY && mediaX >= 0 && mediaX < mediaRect.width * 0.1;
   isHoverRight.value = withinMediaY && mediaX <= mediaRect.width && mediaX > mediaRect.width * 0.9;
   const isHoveringNavigation = isHoverLeft.value || isHoverRight.value;
-  isHoverTop.value = !isHoveringNavigation && containerY < 60;
+  // Right at the edge the bar wins over the previous/next zones.
+  isHoverTop.value = containerY < 16 || (!isHoveringNavigation && containerY < 60);
   isHoverBottom.value = !isHoveringNavigation && containerY > containerHeight - 60;
 }
 
@@ -1483,11 +1484,16 @@ function cycleViewBackground() {
   emit('view-background-change', config.settings.viewBackground);
 }
 
+// The floating bar is translucent until it is hovered. There is a gap between it and the
+// screen edge, so count the whole edge zone as hovering: it stays solid up to the edge.
+const floatingToolbarBackground = computed(() =>
+  isHoverTop.value || isHoverBottom.value || hasOpenMenu.value || props.forceToolbarVisible
+    ? 'bg-base-100/70' : 'bg-base-100/30 hover:bg-base-100/70');
 const computedToolbarClass = computed(() => {
   const commonClasses = 'absolute z-80 h-10 flex flex-row items-center justify-center select-none';
 
   if (isFullScreen.value) {
-    const floatingClasses = 'left-1/2 top-4 -translate-x-1/2 px-2 rounded-box bg-base-100/30 hover:bg-base-100/70 transition-[opacity,transform] duration-300 ease-in-out';
+    const floatingClasses = floatingToolbarBackground.value + ' left-1/2 top-4 -translate-x-1/2 px-2 rounded-box transition-[opacity,transform,background-color] duration-300 ease-in-out';
     return `${commonClasses} ${floatingClasses} ${fullScreenToolbarVisible.value ? 'opacity-100' : 'opacity-0'}`;
   }
 
@@ -1501,7 +1507,7 @@ const computedToolbarClass = computed(() => {
     return `${commonClasses} relative top-0 left-0 w-full`;
   } else {
     // Floating Hover Bar
-    const floatingClasses = 'left-1/2 -translate-x-1/2 px-2 rounded-box bg-base-100/30 hover:bg-base-100/70 transition-[opacity,transform] duration-300 ease-in-out';
+    const floatingClasses = floatingToolbarBackground.value + ' left-1/2 -translate-x-1/2 px-2 rounded-box transition-[opacity,transform,background-color] duration-300 ease-in-out';
     
     if (toolbarPosition.value === 'bottom' && !rawToolbarNeedsTop.value) {
        if (rawControlsHovered.value && !hasOpenMenu.value) {
