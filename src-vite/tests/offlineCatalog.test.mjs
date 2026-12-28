@@ -639,18 +639,19 @@ test('cloud indexing menu falls back to English when the locale has no new label
 });
 
 const warmupBody = ts.transpile(imageSource.slice(imageSource.indexOf('let warmImageRequest ='), imageSource.indexOf('function clearStalePreloadEntries')), { target: ts.ScriptTarget.ES2022 });
-function warmupFixture(checkCloud, vendorGainMap = false) {
+function warmupFixture(checkCloud, vendorGainMap = false, fastLoading = true) {
   const props = { filePath: '/current.jpg', nextFilePath: '/next.jpg', fileType: 1 };
   const scheduled = new Map();
   const reads = [];
   const prewarmed = [];
-  const fixture = new Function('props', 'isCloudOnlyFile', 'loadImageResource', 'shouldUseBackendPreview', 'isJpegFile', 'isHeicFile', 'hasVendorGainMap', 'prewarmPreview', 'setTimeout', 'clearTimeout', 'queueMicrotask', `
+  const fixture = new Function('props', 'isCloudOnlyFile', 'loadImageResource', 'shouldUseBackendPreview', 'isJpegFile', 'isHeicFile', 'hasVendorGainMap', 'prewarmPreview', 'config', 'setTimeout', 'clearTimeout', 'queueMicrotask', `
     let warmImageTimeout = null;
     let warmImageIdleId = null;
     ${warmupBody}
     return { warmImage, cancelWarmImageScheduling };
   `)(props, checkCloud, async path => reads.push(path), () => false,
     path => path.endsWith('.jpg'), path => path.endsWith('.heic'), async () => vendorGainMap, async path => prewarmed.push(path),
+    { mediaViewer: { fastLoading } },
     callback => { scheduled.set(1, callback); return 1; }, id => scheduled.delete(id), callback => callback());
   return { ...fixture, props, reads, prewarmed, flush: async () => {
     const callbacks = [...scheduled.values()]; scheduled.clear();
@@ -677,6 +678,14 @@ test('neighbor warmup decodes local HEICs in the backend and skips cloud-only on
     assert.deepEqual(fixture.reads, []);
     assert.deepEqual(fixture.prewarmed, cloud ? [] : ['/next.heic']);
   }
+});
+
+test('neighbor warmup leaves HEICs alone while fast loading is off', async () => {
+  const fixture = warmupFixture(async () => false, false, false);
+  fixture.props.nextFilePath = '/next.heic';
+  fixture.warmImage('/next.heic');
+  await fixture.flush();
+  assert.deepEqual(fixture.prewarmed, []);
 });
 
 test('neighbor warmup never pins the SDR original of a JPEG with an OPPO gain map', async () => {

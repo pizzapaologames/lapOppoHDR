@@ -132,6 +132,20 @@
           @click="toggleFaces"
         />
         <TButton
+          :icon="IconHdr"
+          :selected="showHdr"
+          :disabled="fileIndex < 0 || !canInteract || ![1, 3].includes(Number(file?.file_type))"
+          :tooltip="$t(showHdr ? 'image_viewer.toolbar.hdr_off' : 'image_viewer.toolbar.hdr_on')"
+          @click="toggleViewerOption('showHdr')"
+        />
+        <TButton
+          :icon="IconBolt"
+          :selected="fastLoading"
+          :disabled="fileIndex < 0 || !canInteract || ![1, 3].includes(Number(file?.file_type))"
+          :tooltip="$t(fastLoading ? 'image_viewer.toolbar.fast_loading_off' : 'image_viewer.toolbar.fast_loading_on')"
+          @click="toggleViewerOption('fastLoading')"
+        />
+        <TButton
           v-if="mode === 2"
           :icon="IconChartHistogram"
           :selected="showHistograms"
@@ -568,6 +582,8 @@ import {
   IconLivePhoto,
   IconExclamation,
   IconAutoFocus,
+  IconHdr,
+  IconBolt,
   IconFace,
   IconAdd,
 } from '@/common/icons';
@@ -842,6 +858,13 @@ const showFaces = computed({
     void tauriEmit('face-display-changed', value).catch(console.error);
   },
 });
+const showHdr = computed(() => config.mediaViewer.showHdr !== false);
+const fastLoading = computed(() => config.mediaViewer.fastLoading !== false);
+function toggleViewerOption(key: 'showHdr' | 'fastLoading') {
+  const value = config.mediaViewer[key] === false;
+  config.mediaViewer[key] = value;
+  void tauriEmit('viewer-option-changed', { key, value }).catch(console.error);
+}
 const addFaceMode = ref(false);
 function setAddFaceMode(value: boolean) {
   addFaceMode.value = value;
@@ -927,7 +950,7 @@ const filenameMaxWidth = computed(() => {
 const showExtraIcons = computed(() => {
   const scale = SCALE_VALUES.find(value => value === Number(config.settings.scale)) ?? 1;
   // Reserve room for the complete button row, floating padding and slideshow interval.
-  const minimumWidth = 720 + (props.isSlideShow && props.canSlideShow ? 56 : 0);
+  const minimumWidth = 792 + (props.isSlideShow && props.canSlideShow ? 56 : 0);
   return containerWidth.value >= minimumWidth * scale;
 });
 // Window control state (Windows + ImageViewer mode)

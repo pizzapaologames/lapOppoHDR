@@ -610,6 +610,13 @@ static FULL_SIZE_CACHE: std::sync::Mutex<
     std::collections::VecDeque<(FullSizeKey, std::sync::Arc<FullSizeSlot>)>,
 > = std::sync::Mutex::new(std::collections::VecDeque::new());
 
+/// Whether previews also prepare the full-size JPEG ("fast loading").
+static PREPARE_FULL_SIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_prepare_full_size(enabled: bool) {
+    PREPARE_FULL_SIZE.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn full_size_slot(key: &FullSizeKey) -> Option<std::sync::Arc<FullSizeSlot>> {
     let mut cache = FULL_SIZE_CACHE.lock().ok()?;
     let index = cache.iter().position(|(cached, _)| cached == key)?;
@@ -665,7 +672,11 @@ pub fn get_heif_display_image(file_path: &str, full_size: bool) -> Result<Option
         "{width}x{height}: decoded in {decoded} ms with {} threads, preview ready after {} ms",
         decoder_threads(), started.elapsed().as_millis(),
     ));
-    if let Some(key) = key.filter(|key| width.max(height) > DISPLAY_SIZE && full_size_slot(key).is_none()) {
+    if let Some(key) = key.filter(|key| {
+        width.max(height) > DISPLAY_SIZE
+            && PREPARE_FULL_SIZE.load(std::sync::atomic::Ordering::Relaxed)
+            && full_size_slot(key).is_none()
+    }) {
         let slot = std::sync::Arc::new(FullSizeSlot::default());
         if let Ok(mut cache) = FULL_SIZE_CACHE.lock() {
             cache.retain(|((path, _), _)| *path != key.0);

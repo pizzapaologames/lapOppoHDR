@@ -107,6 +107,18 @@ listen('face-display-changed', (event) => {
   }
 })
 
+listen('viewer-option-changed', (event) => {
+  const { key, value } = event.payload || {}
+  if (['showHdr', 'fastLoading'].includes(key) && typeof value === 'boolean' && config.mediaViewer[key] !== value) {
+    config.mediaViewer[key] = value
+  }
+})
+
+// The backend prepares full-size photos ahead only while this is on.
+watch(() => config.mediaViewer.fastLoading !== false, (enabled) => {
+  invoke('set_prepare_full_size', { enabled }).catch(() => {})
+}, { immediate: true })
+
 // Resolve Regional Format before components first render dates.
 await getSystemRegionLocale().then((loc) => config.setSystemLocale(loc)).catch(() => {})
 

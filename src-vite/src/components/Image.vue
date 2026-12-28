@@ -2,6 +2,7 @@
   <div
     ref="container"
     class="relative isolate w-full h-full overflow-hidden cursor-default"
+    :class="{ 'limit-to-sdr': config.mediaViewer.showHdr === false }"
     style="touch-action: none;"
     :style="slideShowStyle"
     @wheel="handleImageWheel"
@@ -758,7 +759,7 @@ async function loadRawImage(filePath: string, fullSize = false): Promise<LoadedI
   }
 }
 
-watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.value, containerSize.value.width, containerSize.value.height, isLoading.value, imageSrc.value[activeImage.value]], (current, previous) => {
+watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.value, containerSize.value.width, containerSize.value.height, isLoading.value, imageSrc.value[activeImage.value], config.mediaViewer.fastLoading], (current, previous) => {
   if (rawUpgradeTimer) clearTimeout(rawUpgradeTimer);
   if (rawUpgradeRetryAt && Date.now() >= rawUpgradeRetryAt
     && [0, 3, 4].some(index => current[index] !== previous[index])) {
@@ -777,7 +778,7 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
   if ((!edited && !heic && (Number(props.fileType) !== 3 || !['rendered', 'brightened'].includes(rawSource.value)))
     || rawFullSize.value || rawUpgradeFailed || rawRequestPending.value || isLoading.value
     || imageFilePath.value[index] !== props.filePath || props.originalUnavailable
-    || (!needsPixels && (!heic || props.isSlideShow))) return;
+    || (!needsPixels && (!heic || props.isSlideShow || config.mediaViewer.fastLoading === false))) return;
   const loadingId = currentLoadingId.value;
   const selectionVersion = rawSelectionVersion.value;
   const filePath = String(props.filePath);
@@ -1068,6 +1069,8 @@ function warmImage(filePath?: string) {
     window.cancelIdleCallback(warmImageIdleId);
     warmImageIdleId = null;
   }
+
+  if (heic && config.mediaViewer.fastLoading === false) return;
 
   const request = ++warmImageRequest;
   warmImageTimeout = setTimeout(() => {
@@ -2665,6 +2668,11 @@ defineExpose({
 </script>
 
 <style scoped>
+/* Inherited by the photos; switches Ultra HDR images to their SDR rendition in place. */
+.limit-to-sdr {
+  dynamic-range-limit: standard;
+}
+
 .af-area {
   background:
     linear-gradient(currentColor 0 0) top left / var(--af-corner) var(--af-stroke),

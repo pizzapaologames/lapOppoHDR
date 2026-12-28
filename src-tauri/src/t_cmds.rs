@@ -766,6 +766,12 @@ pub async fn has_vendor_gain_map(file_path: String) -> bool {
         .unwrap_or(false)
 }
 
+/// Follow the "fast loading" switch of the viewer toolbar.
+#[tauri::command]
+pub fn set_prepare_full_size(enabled: bool) {
+    crate::t_heif::set_prepare_full_size(enabled);
+}
+
 /// Decode the preview of a neighboring file into the in-memory preview cache.
 /// One file at a time, and only the latest request while the user keeps swiping.
 #[tauri::command]

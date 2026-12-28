@@ -285,6 +285,7 @@ async fn main() {
             t_cmds::get_ffmpeg_backed_image_extensions,
             t_cmds::has_vendor_gain_map,
             t_cmds::prewarm_preview,
+            t_cmds::set_prepare_full_size,
             t_cmds::check_gstreamer_available,
             t_cmds::set_last_selected_item_index,
             t_cmds::get_thumbnail_cache_location,

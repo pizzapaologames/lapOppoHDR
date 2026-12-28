@@ -173,6 +173,7 @@ export { default as IconZoomOutArea } from '@/assets/icons/zoom-out-area.svg';
 
 // Media metadata and maps
 export { default as IconAutoFocus } from '@/assets/icons/auto-focus.svg';
+export { default as IconHdr } from '@/assets/icons/hdr.svg';
 export { default as IconCamera } from '@/assets/icons/camera.svg';
 export { default as IconCameraAperture } from '@/assets/icons/camera-aperture.svg';
 export { default as IconEmbedded } from '@/assets/icons/embedded.svg';
