@@ -717,8 +717,11 @@ watch([rawDisplayKey, rawSelectionVersion, () => props.fileVersion, () => props.
 watch(rawDisplayKey, () => { rawOverride.value = null; }, { flush: 'sync' });
 
 function isReducedHeic(natural: { width: number; height: number }) {
-  return Number(props.fileType) !== 3 && isHeicFile(props.filePath)
-    && Math.max(Number(props.imageWidth) || 0, Number(props.imageHeight) || 0) > Math.max(natural.width, natural.height);
+  // Below 4096 px this is still the thumbnail placeholder. Wait for the preview, whose
+  // decoded pixels the backend reuses for the full-size version.
+  const longest = Math.max(natural.width, natural.height);
+  return Number(props.fileType) !== 3 && isHeicFile(props.filePath) && longest >= 4096
+    && Math.max(Number(props.imageWidth) || 0, Number(props.imageHeight) || 0) > longest;
 }
 
 async function loadRawImage(filePath: string, fullSize = false): Promise<LoadedImage> {
@@ -755,7 +758,7 @@ async function loadRawImage(filePath: string, fullSize = false): Promise<LoadedI
   }
 }
 
-watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.value, containerSize.value.width, containerSize.value.height], (current, previous) => {
+watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.value, containerSize.value.width, containerSize.value.height, isLoading.value, imageSrc.value[activeImage.value]], (current, previous) => {
   if (rawUpgradeTimer) clearTimeout(rawUpgradeTimer);
   if (rawUpgradeRetryAt && Date.now() >= rawUpgradeRetryAt
     && [0, 3, 4].some(index => current[index] !== previous[index])) {
@@ -767,12 +770,14 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
   const layout = imageSize.value[index];
   const pixelScale = scale.value[index] * (window.devicePixelRatio || 1);
   const edited = !!activeEditVersion.value;
-  // HEIC previews are limited to 4096 px; load all pixels once they are visible.
+  const needsPixels = layout.width * pixelScale > natural.width || layout.height * pixelScale > natural.height;
+  // HEIC previews are limited to 4096 px. The backend prepares all pixels alongside, so
+  // load them as soon as the user stays on a photo: zooming in is then sharp at once.
   const heic = !edited && isReducedHeic(natural);
   if ((!edited && !heic && (Number(props.fileType) !== 3 || !['rendered', 'brightened'].includes(rawSource.value)))
     || rawFullSize.value || rawUpgradeFailed || rawRequestPending.value || isLoading.value
     || imageFilePath.value[index] !== props.filePath || props.originalUnavailable
-    || (layout.width * pixelScale <= natural.width && layout.height * pixelScale <= natural.height)) return;
+    || (!needsPixels && (!heic || props.isSlideShow))) return;
   const loadingId = currentLoadingId.value;
   const selectionVersion = rawSelectionVersion.value;
   const filePath = String(props.filePath);
@@ -824,7 +829,7 @@ watch(() => [scale.value[activeImage.value], rawSource.value, rawRequestPending.
     } finally {
       if (loadingId === currentLoadingId.value && selectionVersion === rawSelectionVersion.value) rawRequestPending.value = false;
     }
-  }, 150);
+  }, heic ? (needsPixels ? 50 : 400) : 150);
 });
 
 let resizeObserver: ResizeObserver | null = null;

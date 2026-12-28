@@ -423,6 +423,7 @@ mod tests {
             } else {
                 continue;
             };
+            crate::t_heif::assert_tiled_decode_matches(&name);
             println!("{name}: gain map {} in {:?}", has_gain_map(&name), started.elapsed());
             if let Ok(out) = std::env::var("LAP_OPPO_OUT") {
                 for (tag, data) in outputs {

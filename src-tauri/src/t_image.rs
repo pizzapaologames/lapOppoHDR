@@ -428,16 +428,16 @@ fn encode_jpeg_rgb8(rgb: &image::RgbImage) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Failed to encode JPEG thumbnail: {}", e))
 }
 
-fn resize_rgb_image_to_jpeg(rgb: image::RgbImage, thumbnail_size: u32) -> Result<Vec<u8>, String> {
+pub(crate) fn resize_rgb_image_to_jpeg(rgb: &image::RgbImage, thumbnail_size: u32) -> Result<Vec<u8>, String> {
     let (src_w, src_h) = rgb.dimensions();
     let (dst_w, dst_h) = compute_thumbnail_dimensions(src_w, src_h, thumbnail_size);
 
     if src_w == dst_w && src_h == dst_h {
-        return encode_jpeg_rgb8(&rgb);
+        return encode_jpeg_rgb8(rgb);
     }
 
     let src_image =
-        fir::images::Image::from_vec_u8(src_w, src_h, rgb.into_raw(), fir::PixelType::U8x3)
+        fir::images::ImageRef::new(src_w, src_h, rgb.as_raw(), fir::PixelType::U8x3)
             .map_err(|e| format!("Failed to prepare RGB source image for resize: {}", e))?;
     let mut dst_image = fir::images::Image::new(dst_w, dst_h, fir::PixelType::U8x3);
     let mut resizer = fir::Resizer::new();
@@ -538,7 +538,7 @@ pub(crate) fn resize_dynamic_image_to_jpeg(
     let adjusted = apply_orientation(img, orientation);
 
     if !adjusted.color().has_alpha() {
-        return resize_rgb_image_to_jpeg(adjusted.to_rgb8(), thumbnail_size);
+        return resize_rgb_image_to_jpeg(&adjusted.into_rgb8(), thumbnail_size);
     }
 
     let rgba = adjusted.to_rgba8();
